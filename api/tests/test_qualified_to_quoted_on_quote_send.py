@@ -187,6 +187,21 @@ def test_send_sms_transitions_qualified_lead_to_quoted(_mock_sms, api_client, sq
 
 
 @patch.dict(os.environ, {"FRONTEND_BASE_URL": "https://app.example.com", "TWILIO_PHONE_NUMBER": "+441111111111"})
+@patch("app.routers.quotes.send_sms", return_value=(True, "SM789", None))
+def test_send_sms_custom_body_keeps_view_link(mock_sms, api_client, sqlite_engine):
+    headers = _auth_headers(sqlite_engine)
+    response = api_client.post(
+        "/api/quotes/1/send-sms",
+        headers=headers,
+        json={"body": "Hi, your quote is ready."},
+    )
+    assert response.status_code == 200
+    view_url = response.json()["view_url"]
+    sent_body = mock_sms.call_args.args[1]
+    assert sent_body == f"Hi, your quote is ready.\n\nHere is your quote link to review online: {view_url}"
+
+
+@patch.dict(os.environ, {"FRONTEND_BASE_URL": "https://app.example.com", "TWILIO_PHONE_NUMBER": "+441111111111"})
 @patch("app.routers.quotes.send_sms", return_value=(True, "SM456", None))
 def test_send_sms_resend_heals_stuck_qualified_lead(_mock_sms, api_client, sqlite_engine):
     headers = _auth_headers(sqlite_engine)

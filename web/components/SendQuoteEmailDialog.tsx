@@ -612,9 +612,12 @@ export default function SendQuoteEmailDialog({
                 id="sms_body"
                 value={smsBody}
                 onChange={(e) => setSmsBody(e.target.value)}
-                placeholder="Leave blank to send a short default message including the view link."
+                placeholder="Add a note. The view link is always included."
                 rows={4}
               />
+              <p className="text-xs text-muted-foreground">
+                The customer view link is added to the end of this message.
+              </p>
             </div>
 
             <DialogFooter>

@@ -821,7 +821,7 @@ class QuoteShareLinkResponse(BaseModel):
 
 class QuoteSendSmsRequest(BaseModel):
     to_phone: Optional[str] = None  # Defaults to customer phone
-    body: Optional[str] = None  # Defaults to a short message with the view link
+    body: Optional[str] = None  # Optional note; the view link is always included
     include_available_extras: Optional[bool] = False
     include_specification_sheet: Optional[bool] = False
 

@@ -2597,6 +2597,17 @@ async def post_quote_share_link(
     return QuoteShareLinkResponse(view_url=view_url, quote_email_id=quote_email.id)
 
 
+def compose_quote_view_sms(custom_body: Optional[str], view_url: str, *, label: str) -> str:
+    """Optional note plus the customer view link. Custom text never replaces the link."""
+    link_line = f"Here is your {label} link to review online: {view_url}"
+    custom = (custom_body or "").strip()
+    if not custom:
+        return link_line
+    if view_url in custom:
+        return custom
+    return f"{custom}\n\n{link_line}"
+
+
 @router.post("/{quote_id}/send-sms", response_model=QuoteSendSmsResponse)
 async def post_quote_send_sms(
     quote_id: int,
@@ -2636,12 +2647,9 @@ async def post_quote_send_sms(
             detail="No phone number; set to_phone in the request, add a phone on the customer, or ensure the quote’s lead has a phone.",
         )
 
-    if (req.body or "").strip():
-        sms_body = (req.body or "").strip()
-    else:
-        has_order = session.exec(select(Order).where(Order.quote_id == quote.id)).first() is not None
-        label = "order" if has_order else "quote"
-        sms_body = f"Here is your {label} link to review online: {view_url}"
+    has_order = session.exec(select(Order).where(Order.quote_id == quote.id)).first() is not None
+    label = "order" if has_order else "quote"
+    sms_body = compose_quote_view_sms(req.body, view_url, label=label)
 
     success, sid, error = send_sms(to_phone, sms_body)
     if not success:
