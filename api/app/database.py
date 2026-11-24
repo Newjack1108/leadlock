@@ -1209,7 +1209,7 @@ def _ensure_activitytype_messenger_values(engine) -> None:
 
 
 def _ensure_leadsource_enum_values(engine) -> None:
-    """Allow EBAY on the PostgreSQL leadsource enum (no-op on SQLite)."""
+    """Allow EBAY and PPC CSGB on the PostgreSQL leadsource enum (no-op on SQLite)."""
     import sys
 
     try:
@@ -1218,7 +1218,8 @@ def _ensure_leadsource_enum_values(engine) -> None:
             return
         with engine.begin() as conn:
             conn.execute(text("ALTER TYPE leadsource ADD VALUE IF NOT EXISTS 'EBAY'"))
-        print("Ensured leadsource enum value: EBAY", file=sys.stderr, flush=True)
+            conn.execute(text("ALTER TYPE leadsource ADD VALUE IF NOT EXISTS 'PPC CSGB'"))
+        print("Ensured leadsource enum values: EBAY, PPC CSGB", file=sys.stderr, flush=True)
     except Exception as exc:
         error_str = str(exc).lower()
         if (
@@ -1227,7 +1228,7 @@ def _ensure_leadsource_enum_values(engine) -> None:
             and "sqlite" not in error_str
             and "unknown type" not in error_str
         ):
-            print(f"Warning: could not add leadsource value EBAY: {exc}", file=sys.stderr, flush=True)
+            print(f"Warning: could not add leadsource values: {exc}", file=sys.stderr, flush=True)
 
 
 def _ensure_user_leave_schema(engine) -> None:
