@@ -89,6 +89,7 @@ class LeadSource(str, Enum):
     CSGB_WEBSITE = "CSGB WEBSITE"
     CS_WEBSITE = "CS WEBSITE"
     BLC_WEBSITE = "BLC WEBSITE"
+    PPC_CSGB = "PPC CSGB"
     MANUAL_ENTRY = "MANUAL_ENTRY"
     NINOX = "NINOX"
     SMS = "SMS"
