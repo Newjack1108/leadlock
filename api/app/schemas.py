@@ -1991,6 +1991,14 @@ class QuoteDraftUpdate(BaseModel):
     delivery_what3words: Optional[str] = None
 
 
+class AwaitingPlanningPermissionUpdate(BaseModel):
+    """Toggle the awaiting planning permission flag."""
+
+    awaiting_planning_permission: bool
+    note: Optional[str] = None
+    expected_decision_date: Optional[date] = None
+
+
 class QuoteUpdate(BaseModel):
     status: Optional["QuoteStatus"] = None
     valid_until: Optional[datetime] = None
@@ -2043,6 +2051,12 @@ class QuoteResponse(BaseModel):
     on_hold_at: Optional[datetime] = None  # Customer replied HOLD via SMS
     created_at: datetime
     updated_at: datetime
+    # Planning permission flag
+    awaiting_planning_permission: bool = False
+    awaiting_planning_permission_set_by_id: Optional[int] = None
+    awaiting_planning_permission_set_at: Optional[datetime] = None
+    awaiting_planning_permission_note: Optional[str] = None
+    awaiting_planning_permission_expected_decision_date: Optional[date] = None
     # Computed VAT (all amounts above are Ex VAT @ 20%)
     vat_amount: Optional[Decimal] = None
     total_amount_inc_vat: Optional[Decimal] = None

@@ -25,7 +25,7 @@ import api, { cancelDraftQuote, downloadQuotesCsv, getQuotes, previewQuotePdf } 
 import { LeadType, Quote, QuoteStatus, QuoteTemperature, OpportunityStage } from '@/lib/types';
 import { toast } from 'sonner';
 import Link from 'next/link';
-import { FileText, Eye, Pencil, List, LayoutGrid, ShoppingCart, SendHorizontal, MessageCircle, MinusCircle, Trash2, FileDown, PauseCircle, RotateCcw } from 'lucide-react';
+import { FileText, Eye, Pencil, List, LayoutGrid, ShoppingCart, SendHorizontal, MessageCircle, MinusCircle, Trash2, FileDown, PauseCircle, RotateCcw, HourglassIcon } from 'lucide-react';
 
 const statusColors: Record<QuoteStatus, string> = {
   DRAFT: 'bg-gray-100 text-gray-700',
@@ -70,11 +70,27 @@ function QuoteListEngagementBadges({ quote }: { quote: Quote }) {
   const onHold =
     Boolean(quote.on_hold_at) &&
     [QuoteStatus.DRAFT, QuoteStatus.SENT, QuoteStatus.VIEWED].includes(quote.status);
+  const awaitingPlanning = quote.awaiting_planning_permission === true;
 
-  if (!leadCountKnown && !viewed && !replied && !onHold) return null;
+  if (!leadCountKnown && !viewed && !replied && !onHold && !awaitingPlanning) return null;
 
   return (
     <>
+      {awaitingPlanning && (
+        <Badge
+          variant="outline"
+          className="text-xs gap-1 font-normal border-amber-200 bg-amber-50 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100 dark:border-amber-800"
+          title="Awaiting planning permission decision. Chase reminders paused."
+        >
+          <HourglassIcon className="h-3 w-3 shrink-0" aria-hidden />
+          Awaiting Planning
+          {quote.awaiting_planning_permission_expected_decision_date && (
+            <span className="text-[10px] opacity-80">
+              (Due {new Date(quote.awaiting_planning_permission_expected_decision_date).toLocaleDateString('en-GB')})
+            </span>
+          )}
+        </Badge>
+      )}
       {onHold && (
         <Badge
           variant="outline"
@@ -224,6 +240,7 @@ function QuotesPageContent() {
   const [createdTo, setCreatedTo] = useState(() => parseCreatedDatesFromSearchParams(searchParams).createdTo);
   const [temperatureFilter, setTemperatureFilter] = useState<QuoteTemperature | 'ALL'>('ALL');
   const [onHoldFilter, setOnHoldFilter] = useState<'ALL' | 'ON_HOLD'>('ALL');
+  const [awaitingPlanningFilter, setAwaitingPlanningFilter] = useState<'ALL' | 'AWAITING'>('ALL');
   const [searchDraft, setSearchDraft] = useState('');
   const [searchApplied, setSearchApplied] = useState('');
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -312,7 +329,7 @@ function QuotesPageContent() {
 
   useLayoutEffect(() => {
     setPage(1);
-  }, [statusFilter, temperatureFilter, onHoldFilter, searchApplied, includeArchived, createdFrom, createdTo]);
+  }, [statusFilter, temperatureFilter, onHoldFilter, awaitingPlanningFilter, searchApplied, includeArchived, createdFrom, createdTo]);
 
   const fetchQuotes = useCallback(async () => {
     try {
@@ -328,6 +345,7 @@ function QuotesPageContent() {
         search: searchValue,
         temperature: temperatureFilter === 'ALL' ? undefined : temperatureFilter,
         onHold: onHoldFilter === 'ON_HOLD' || undefined,
+        awaitingPlanning: awaitingPlanningFilter === 'AWAITING' || undefined,
         createdFrom: createdFrom.trim() || undefined,
         createdTo: createdTo.trim() || undefined,
         page,
@@ -350,6 +368,7 @@ function QuotesPageContent() {
     statusFilter,
     temperatureFilter,
     onHoldFilter,
+    awaitingPlanningFilter,
     searchApplied,
     page,
     includeArchived,
@@ -444,6 +463,7 @@ function QuotesPageContent() {
         search: searchValue,
         temperature: temperatureFilter === 'ALL' ? undefined : temperatureFilter,
         onHold: onHoldFilter === 'ON_HOLD' || undefined,
+        awaitingPlanning: awaitingPlanningFilter === 'AWAITING' || undefined,
         createdFrom: createdFrom.trim() || undefined,
         createdTo: createdTo.trim() || undefined,
         includeArchived: includeArchived || undefined,
@@ -458,6 +478,7 @@ function QuotesPageContent() {
     statusFilter,
     temperatureFilter,
     onHoldFilter,
+    awaitingPlanningFilter,
     searchApplied,
     includeArchived,
     createdFrom,
@@ -587,6 +608,15 @@ function QuotesPageContent() {
               <SelectContent>
                 <SelectItem value="ALL">All quotes</SelectItem>
                 <SelectItem value="ON_HOLD">On Hold</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={awaitingPlanningFilter} onValueChange={(v) => setAwaitingPlanningFilter(v as 'ALL' | 'AWAITING')}>
+              <SelectTrigger className="w-full md:w-[200px]">
+                <SelectValue placeholder="Planning Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All quotes</SelectItem>
+                <SelectItem value="AWAITING">Awaiting Planning</SelectItem>
               </SelectContent>
             </Select>
             <Select value={sortBy} onValueChange={(v) => setSortBy(v as QuotesSortBy)}>

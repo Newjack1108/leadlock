@@ -64,7 +64,8 @@ from app.schemas import (
     QuoteShareLinkRequest, QuoteShareLinkResponse, QuoteSendSmsRequest, QuoteSendSmsResponse,
     QuoteSendPaymentLinkRequest, QuoteSendPaymentLinkResponse,
     OpportunityWonRequest, OpportunityLostRequest, OpportunityCloseRequest,
-    QuoteDiscountResponse, CustomerHistoryEventType
+    QuoteDiscountResponse, CustomerHistoryEventType,
+    AwaitingPlanningPermissionUpdate
 )
 from app.order_audit import record_order_audit_event
 from app.delivery_location import (
@@ -1391,6 +1392,7 @@ async def get_all_quotes(
     search: Optional[str] = Query(None),
     temperature: Optional[QuoteTemperature] = Query(None),
     on_hold: Optional[bool] = Query(None),
+    awaiting_planning: Optional[bool] = Query(None, alias="awaitingPlanning"),
     created_from: Optional[str] = Query(None, description="Filter by created_at start date (YYYY-MM-DD)."),
     created_to: Optional[str] = Query(None, description="Filter by created_at end date (YYYY-MM-DD)."),
     page: int = Query(1, ge=1),
@@ -1416,6 +1418,7 @@ async def get_all_quotes(
             search=search,
             temperature=temperature,
             on_hold=on_hold,
+            awaiting_planning=awaiting_planning,
             include_archived=include_archived,
             created_from=created_from,
             created_to=created_to,
@@ -1524,6 +1527,7 @@ def _quote_list_where_clause(
     search: Optional[str] = None,
     temperature: Optional[QuoteTemperature] = None,
     on_hold: Optional[bool] = None,
+    awaiting_planning: Optional[bool] = None,
     include_archived: bool = False,
     created_from: Optional[str] = None,
     created_to: Optional[str] = None,
@@ -1568,6 +1572,9 @@ def _quote_list_where_clause(
 
     if on_hold is True:
         conditions.append(Quote.on_hold_at.isnot(None))
+
+    if awaiting_planning is True:
+        conditions.append(Quote.awaiting_planning_permission == True)
 
     from_day = _parse_created_date_bound(created_from, param_name="created_from")
     to_day = _parse_created_date_bound(created_to, param_name="created_to")
@@ -3305,6 +3312,74 @@ async def update_quote(
     quote_items = session.exec(statement).all()
     
     return build_quote_response(quote, quote_items, session)
+
+
+@router.patch("/{quote_id}/awaiting-planning-permission", response_model=QuoteResponse)
+async def update_awaiting_planning_permission(
+    quote_id: int,
+    update: AwaitingPlanningPermissionUpdate,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    """Toggle awaiting planning permission flag (excludes from chasing/reminders)."""
+    statement = select(Quote).where(Quote.id == quote_id)
+    quote = session.exec(statement).first()
+
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+
+    now = datetime.utcnow()
+    was_awaiting = quote.awaiting_planning_permission
+    
+    quote.awaiting_planning_permission = update.awaiting_planning_permission
+    if update.awaiting_planning_permission:
+        quote.awaiting_planning_permission_set_by_id = current_user.id
+        quote.awaiting_planning_permission_set_at = now
+        quote.awaiting_planning_permission_note = update.note
+        quote.awaiting_planning_permission_expected_decision_date = update.expected_decision_date
+    else:
+        quote.awaiting_planning_permission_set_by_id = current_user.id
+        quote.awaiting_planning_permission_set_at = now
+        quote.awaiting_planning_permission_note = None
+        quote.awaiting_planning_permission_expected_decision_date = None
+
+    session.add(quote)
+    
+    # Dismiss open reminders when flag is set (they will not regenerate until flag is cleared)
+    if update.awaiting_planning_permission and not was_awaiting:
+        dismiss_open_reminders_for_quote(session, quote_id)
+    
+    # Record audit event
+    if quote.customer_id:
+        if update.awaiting_planning_permission:
+            details = {
+                "quote_number": quote.quote_number,
+                "note": update.note,
+                "expected_decision_date": update.expected_decision_date.isoformat() if update.expected_decision_date else None
+            }
+            record_order_audit_event(
+                session=session,
+                customer_id=quote.customer_id,
+                event_type="quote_awaiting_planning_set",
+                title=f"Quote {quote.quote_number} awaiting planning permission",
+                description="Chase reminders paused until planning decision received",
+                details=details,
+                created_by_id=current_user.id,
+            )
+        else:
+            record_order_audit_event(
+                session=session,
+                customer_id=quote.customer_id,
+                event_type="quote_awaiting_planning_cleared",
+                title=f"Quote {quote.quote_number} planning permission resolved",
+                description="Chase reminders resumed",
+                details={"quote_number": quote.quote_number},
+                created_by_id=current_user.id,
+            )
+
+    session.commit()
+    session.refresh(quote)
+    return _quote_to_response(quote, session)
 
 
 @router.post("/{quote_id}/discounts")

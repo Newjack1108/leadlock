@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/select';
 import RequestDiscountDialog from '@/components/RequestDiscountDialog';
 import { celebrateQuoteAccept } from '@/lib/celebrate';
+import AwaitingPlanningSection from '@/components/AwaitingPlanningSection';
 
 function showEditableTemperature(quote: Quote): boolean {
   if (quote.order_id) return false;
@@ -719,6 +720,13 @@ export default function QuoteDetailPage() {
 
             {/* Plans & Documents */}
             <FilesCard context="quote" id={quoteId} />
+
+            {/* Planning Permission */}
+            <AwaitingPlanningSection
+              quote={quote}
+              onUpdate={fetchQuote}
+              users={[{ id: quote.created_by_id, full_name: 'Staff' }]}
+            />
 
             {/* Applied Discounts */}
             {quote.discounts && quote.discounts.length > 0 && (

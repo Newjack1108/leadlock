@@ -695,6 +695,13 @@ class Quote(SQLModel, table=True):
     delivery_location_notes: Optional[str] = None
     delivery_what3words: Optional[str] = None
 
+    # Planning permission flag (excludes from chasing/reminders while awaiting decision)
+    awaiting_planning_permission: bool = Field(default=False)
+    awaiting_planning_permission_set_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    awaiting_planning_permission_set_at: Optional[datetime] = None
+    awaiting_planning_permission_note: Optional[str] = None
+    awaiting_planning_permission_expected_decision_date: Optional[date] = None
+
     # Opportunity management fields
     opportunity_stage: Optional["OpportunityStage"] = Field(default=None)
     close_probability: Optional[Decimal] = Field(default=None, sa_column=Column(Numeric(5, 2)))  # 0-100 percentage

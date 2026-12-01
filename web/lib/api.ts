@@ -1099,6 +1099,7 @@ export const getQuotes = async (options?: {
   search?: string;
   temperature?: QuoteTemperature;
   onHold?: boolean;
+  awaitingPlanning?: boolean;
   createdFrom?: string;
   createdTo?: string;
   page?: number;
@@ -1111,6 +1112,7 @@ export const getQuotes = async (options?: {
   if (options?.search?.trim()) params.search = options.search.trim();
   if (options?.temperature) params.temperature = options.temperature;
   if (options?.onHold) params.on_hold = true;
+  if (options?.awaitingPlanning) params.awaitingPlanning = true;
   if (options?.createdFrom?.trim()) params.created_from = options.createdFrom.trim();
   if (options?.createdTo?.trim()) params.created_to = options.createdTo.trim();
   if (options?.page != null) params.page = options.page;
@@ -1126,6 +1128,7 @@ export const downloadQuotesCsv = async (options?: {
   search?: string;
   temperature?: QuoteTemperature;
   onHold?: boolean;
+  awaitingPlanning?: boolean;
   createdFrom?: string;
   createdTo?: string;
   includeArchived?: boolean;
@@ -1136,6 +1139,7 @@ export const downloadQuotesCsv = async (options?: {
   if (options?.search?.trim()) params.search = options.search.trim();
   if (options?.temperature) params.temperature = options.temperature;
   if (options?.onHold) params.on_hold = true;
+  if (options?.awaitingPlanning) params.awaitingPlanning = true;
   if (options?.createdFrom?.trim()) params.created_from = options.createdFrom.trim();
   if (options?.createdTo?.trim()) params.created_to = options.createdTo.trim();
   if (options?.includeArchived) params.includeArchived = true;
@@ -1306,6 +1310,18 @@ export const patchQuote = async (quoteId: number, data: Record<string, unknown>)
   const response = await api.patch(`/api/quotes/${quoteId}`, data, {
     timeout: EMAIL_AND_UPLOAD_TIMEOUT_MS,
   });
+  return response.data;
+};
+
+export const updateQuoteAwaitingPlanning = async (
+  quoteId: number,
+  data: {
+    awaiting_planning_permission: boolean;
+    note?: string | null;
+    expected_decision_date?: string | null;
+  }
+) => {
+  const response = await api.patch(`/api/quotes/${quoteId}/awaiting-planning-permission`, data);
   return response.data;
 };
 

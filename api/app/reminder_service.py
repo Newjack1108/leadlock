@@ -2,7 +2,7 @@
 Service for detecting stale leads and quotes and generating reminders.
 """
 from sqlmodel import Session, select, func, and_, or_
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from typing import List, Optional, Set, Tuple
 from app.models import (
     Lead, Quote, QuoteEmail, Activity, Reminder, ReminderRule, ReminderType,
@@ -56,6 +56,8 @@ def quote_excluded_from_stale_reminders(quote: Quote) -> bool:
     if quote.status == QuoteStatus.ACCEPTED:
         return True
     if quote.accepted_at is not None:
+        return True
+    if quote.awaiting_planning_permission:
         return True
     return False
 
@@ -697,5 +699,87 @@ def generate_reminders(session: Session, user_id: Optional[int] = None) -> int:
 
     count += generate_review_reminders(session)
 
+    # Generate planning decision reminders for quotes with expected decision dates
+    count += generate_planning_decision_reminders(session, user_id)
+
     session.commit()
+    return count
+
+
+def generate_planning_decision_reminders(session: Session, user_id: Optional[int] = None) -> int:
+    """
+    Generate reminders for quotes with expected planning decision dates on or after today.
+    Quote stays flagged (awaiting_planning_permission stays True), but staff get a check-in reminder.
+    """
+    count = 0
+    today = date.today()
+    
+    # Find quotes awaiting planning with expected decision date on or after today
+    statement = select(Quote).where(
+        and_(
+            Quote.awaiting_planning_permission == True,
+            Quote.awaiting_planning_permission_expected_decision_date.isnot(None),
+            Quote.awaiting_planning_permission_expected_decision_date <= today,
+        )
+    )
+    quotes = session.exec(statement).all()
+    
+    for quote in quotes:
+        if quote.id is None or quote.awaiting_planning_permission_expected_decision_date is None:
+            continue
+            
+        # Only exclude accepted/won quotes (not awaiting planning, since that's what we're checking)
+        if quote.status == QuoteStatus.ACCEPTED or quote.accepted_at is not None:
+            continue
+            
+        if is_stats_excluded_customer_id(session, quote.customer_id):
+            continue
+        
+        # Check if reminder already exists for this quote and type
+        existing = session.exec(
+            select(Reminder).where(
+                and_(
+                    Reminder.quote_id == quote.id,
+                    Reminder.reminder_type == ReminderType.MANUAL,
+                    Reminder.title.like(f"%Planning decision due%{quote.quote_number}%"),
+                    Reminder.dismissed_at.is_(None),
+                    Reminder.acted_upon_at.is_(None),
+                )
+            )
+        ).first()
+        
+        if existing:
+            continue
+        
+        # Get assigned user (quote creator or fallback)
+        assigned_to_id = quote.created_by_id or user_id
+        if not assigned_to_id:
+            continue
+        
+        # Calculate days since expected decision date
+        days_since = (today - quote.awaiting_planning_permission_expected_decision_date).days
+        
+        if days_since == 0:
+            message = f"Planning decision expected today for quote {quote.quote_number}. Check with customer."
+        elif days_since > 0:
+            message = f"Planning decision was expected {days_since} day{'s' if days_since != 1 else ''} ago for quote {quote.quote_number}. Follow up with customer."
+        else:
+            # Future date - shouldn't happen with our WHERE clause, but be defensive
+            continue
+        
+        reminder = Reminder(
+            reminder_type=ReminderType.MANUAL,
+            quote_id=quote.id,
+            customer_id=quote.customer_id,
+            assigned_to_id=assigned_to_id,
+            priority=ReminderPriority.MEDIUM,
+            title=f"Planning decision due - {quote.quote_number}",
+            message=message,
+            suggested_action=SuggestedAction.CONTACT_CUSTOMER,
+            days_stale=days_since if days_since > 0 else 0,
+            due_date=quote.awaiting_planning_permission_expected_decision_date,
+        )
+        session.add(reminder)
+        count += 1
+    
     return count

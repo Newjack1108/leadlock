@@ -1303,6 +1303,116 @@ def _ensure_customer_tracking_pixel_tokens(engine) -> None:
         )
 
 
+def _ensure_awaiting_planning_permission_schema(engine) -> None:
+    """Add awaiting planning permission flag to quotes (excludes from chase/reminders)."""
+    import sys
+
+    is_pg = getattr(engine.dialect, "name", "") == "postgresql"
+    if not is_pg:
+        return
+
+    from sqlalchemy import inspect as sqla_inspect
+
+    insp = sqla_inspect(engine)
+    if not insp.has_table("quote"):
+        return
+
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE quote ADD COLUMN IF NOT EXISTS awaiting_planning_permission BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE quote ADD COLUMN IF NOT EXISTS awaiting_planning_permission_set_by_id INTEGER"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE quote ADD COLUMN IF NOT EXISTS awaiting_planning_permission_set_at TIMESTAMP"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE quote ADD COLUMN IF NOT EXISTS awaiting_planning_permission_note TEXT"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE quote ADD COLUMN IF NOT EXISTS awaiting_planning_permission_expected_decision_date DATE"
+                )
+            )
+        print(
+            "[awaiting_planning_permission] Ensured quote awaiting_planning_permission columns",
+            file=sys.stderr,
+            flush=True,
+        )
+    except Exception as e:
+        err = str(e).lower()
+        if "already exists" not in err and "duplicate" not in err:
+            print(
+                f"[awaiting_planning_permission] Error adding columns: {e}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if is_pg:
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        """
+                        DO $$
+                        BEGIN
+                            IF NOT EXISTS (
+                                SELECT 1 FROM pg_constraint WHERE conname = 'fk_quote_awaiting_planning_set_by_user'
+                            ) THEN
+                                ALTER TABLE quote
+                                ADD CONSTRAINT fk_quote_awaiting_planning_set_by_user
+                                FOREIGN KEY (awaiting_planning_permission_set_by_id) REFERENCES "user"(id);
+                            END IF;
+                        END $$;
+                        """
+                    )
+                )
+            print(
+                "[awaiting_planning_permission] Ensured awaiting_planning_permission_set_by_id FK",
+                file=sys.stderr,
+                flush=True,
+            )
+        except Exception as e:
+            err = str(e).lower()
+            if "already exists" not in err and "duplicate" not in err:
+                print(
+                    f"[awaiting_planning_permission] Error adding FK: {e}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_quote_awaiting_planning_permission ON quote (awaiting_planning_permission) WHERE awaiting_planning_permission = TRUE"
+                )
+            )
+        print(
+            "[awaiting_planning_permission] Ensured quote awaiting_planning_permission index",
+            file=sys.stderr,
+            flush=True,
+        )
+    except Exception as e:
+        err = str(e).lower()
+        if "already exists" not in err and "duplicate" not in err:
+            print(
+                f"[awaiting_planning_permission] Error adding index: {e}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+
 def create_db_and_tables():
     """Create all tables and migrate existing data."""
     import sys
@@ -1331,6 +1441,7 @@ def create_db_and_tables():
     _ensure_weekly_planner_schema(engine)
     _ensure_weekly_plan_template_schema(engine)
     _ensure_sales_document_storage_schema(engine)
+    _ensure_awaiting_planning_permission_schema(engine)
 
     # Migration logic for Customer model separation
     try:

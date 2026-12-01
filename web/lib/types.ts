@@ -1586,6 +1586,13 @@ export interface Quote {
   customer_replied_since_quote_sent?: boolean;
   inbound_count_since_quote_sent?: number;
   payment_link_url?: string | null;
+  
+  // Planning permission flag
+  awaiting_planning_permission?: boolean;
+  awaiting_planning_permission_set_by_id?: number | null;
+  awaiting_planning_permission_set_at?: string | null;
+  awaiting_planning_permission_note?: string | null;
+  awaiting_planning_permission_expected_decision_date?: string | null;
 }
 
 export interface QuoteListPayload {
