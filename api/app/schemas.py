@@ -2326,6 +2326,22 @@ class OrderUpdate(BaseModel):
     payment_link_url: Optional[str] = None
 
 
+class OrderAddonItemCreate(BaseModel):
+    """Item for add-on order creation."""
+    product_id: Optional[int] = None
+    description: str
+    quantity: Decimal
+    unit_price: Decimal
+    discount_amount: Decimal = Decimal("0")
+    is_custom: bool = False
+
+
+class OrderAddonCreate(BaseModel):
+    """Create an add-on order directly (no quote)."""
+    items: List[OrderAddonItemCreate]
+    notes: Optional[str] = None
+
+
 class AccessSheetResponse(BaseModel):
     """For order page: access sheet status and completed data."""
     access_sheet_url: Optional[str] = None
@@ -2346,13 +2362,16 @@ class PrizeDrawEntryResponse(BaseModel):
 
 class OrderResponse(BaseModel):
     id: int
-    quote_id: int
+    quote_id: Optional[int] = None  # Nullable for add-on orders
     customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     lead_type: Optional[LeadType] = None
     lead_source: Optional[LeadSource] = None
     customer_since: Optional[datetime] = None
     order_number: str
+    parent_order_id: Optional[int] = None
+    addon_sequence: Optional[int] = None
+    parent_order_number: Optional[str] = None  # For display in lists/views
     subtotal: Decimal
     discount_total: Decimal
     total_amount: Decimal
@@ -2400,6 +2419,14 @@ class OrderResponse(BaseModel):
     sent_to_production_at: Optional[datetime] = None
     sent_to_production_by_id: Optional[int] = None
     sent_to_production_by_name: Optional[str] = None
+    # Add-on orders (populated for parent orders)
+    addon_orders: Optional[List["OrderResponse"]] = None
+    # Combined totals (populated for parent orders with add-ons)
+    combined_subtotal: Optional[Decimal] = None
+    combined_discount_total: Optional[Decimal] = None
+    combined_total_amount: Optional[Decimal] = None
+    combined_deposit_amount: Optional[Decimal] = None
+    combined_balance_amount: Optional[Decimal] = None
 
 
 class OrderListResponse(BaseModel):

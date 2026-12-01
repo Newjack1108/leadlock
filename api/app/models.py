@@ -1008,9 +1008,11 @@ class Order(SQLModel, table=True):
     """Order created from an accepted quote. One-to-one with Quote."""
     __tablename__ = "customer_order"  # "order" is a reserved SQL keyword
     id: Optional[int] = Field(default=None, primary_key=True)
-    quote_id: int = Field(unique=True, foreign_key="quote.id")
+    quote_id: Optional[int] = Field(default=None, foreign_key="quote.id", index=True)  # Nullable for add-ons
     customer_id: Optional[int] = Field(default=None, foreign_key="customer.id")
-    order_number: str = Field(unique=True, index=True)  # e.g., "ORD-2025-001"
+    order_number: str = Field(unique=True, index=True)  # e.g., "ORD-2025-001" or "ORD-2025-001-01" for add-ons
+    parent_order_id: Optional[int] = Field(default=None, foreign_key="customer_order.id", index=True)
+    addon_sequence: Optional[int] = Field(default=None)  # 1, 2, 3... for add-ons; NULL for parent orders
     subtotal: Decimal = Field(sa_column=Column(Numeric(10, 2)))
     discount_total: Decimal = Field(default=0, sa_column=Column(Numeric(10, 2)))
     total_amount: Decimal = Field(sa_column=Column(Numeric(10, 2)))
@@ -1051,13 +1053,20 @@ class Order(SQLModel, table=True):
     delivery_what3words: Optional[str] = None
 
     # Relationships
-    quote: "Quote" = Relationship(back_populates="order")
+    quote: Optional["Quote"] = Relationship(back_populates="order")
     customer: Optional["Customer"] = Relationship(back_populates="orders")
     created_by: User = Relationship()
     items: List["OrderItem"] = Relationship(back_populates="order")
     access_sheet_requests: List["AccessSheetRequest"] = Relationship(back_populates="order")
     review_hub_requests: List["ReviewHubRequest"] = Relationship(back_populates="order")
     review_prize_draw_entries: List["ReviewPrizeDrawEntry"] = Relationship(back_populates="order")
+    parent_order: Optional["Order"] = Relationship(
+        sa_relationship_kwargs={"remote_side": "Order.id", "foreign_keys": "[Order.parent_order_id]"}
+    )
+    addon_orders: List["Order"] = Relationship(
+        back_populates="parent_order",
+        sa_relationship_kwargs={"foreign_keys": "[Order.parent_order_id]"}
+    )
 
 
 class ReviewPrizeDrawPlatform(str, Enum):

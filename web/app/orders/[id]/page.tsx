@@ -28,7 +28,7 @@ import { toast } from 'sonner';
 import Link from 'next/link';
 import { formatDateTime } from '@/lib/utils';
 import { isDepositPaid, isPaidInFull } from '@/lib/orderPayment';
-import { ArrowLeft, ChevronDown, ExternalLink, CheckCircle, Circle, Eye, FileDown, Mail, Upload, Copy, Link2, Send, Trash2, CreditCard, Undo2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ExternalLink, CheckCircle, Circle, Eye, FileDown, Mail, Upload, Copy, Link2, Send, Trash2, CreditCard, Undo2, Plus } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,6 +39,7 @@ import ComposeEmailDialog from '@/components/ComposeEmailDialog';
 import SendQuoteEmailDialog from '@/components/SendQuoteEmailDialog';
 import SendPaymentLinkDialog from '@/components/SendPaymentLinkDialog';
 import SendReviewRequestDialog from '@/components/SendReviewRequestDialog';
+import AddExtraItemsDialog from '@/components/AddExtraItemsDialog';
 import NinoxBadge from '@/components/NinoxBadge';
 import FilesCard from '@/components/FilesCard';
 import ReviewRequestSection from '@/components/ReviewRequestSection';
@@ -85,6 +86,7 @@ export default function OrderDetailPage() {
   const [undoingAccessSheet, setUndoingAccessSheet] = useState(false);
   const [sendingToProduction, setSendingToProduction] = useState(false);
   const [sendReviewRequestOpen, setSendReviewRequestOpen] = useState(false);
+  const [addExtraItemsOpen, setAddExtraItemsOpen] = useState(false);
   const [companySettings, setCompanySettings] = useState<CompanySettings | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
   const [useAlternateDeliveryAddressDraft, setUseAlternateDeliveryAddressDraft] = useState(false);
@@ -193,12 +195,14 @@ export default function OrderDetailPage() {
         await handlePaidInFullInvoice();
       } else if (isDepositPaid(order) && order.invoice_number) {
         await handleDepositInvoice();
-      } else {
+      } else if (order.quote_id) {
         await previewQuotePdf(order.quote_id, {
           includeSpecSheets: false,
           includeOptionalExtras: false,
         });
         toast.info('No invoice yet; showing quote. Mark deposit or paid in full to generate invoice.');
+      } else {
+        toast.error('No invoice or quote available for this add-on order.');
       }
     } catch (error: any) {
       toast.error(error.response?.data?.detail || error.message || 'Failed to download PDF');
@@ -447,6 +451,22 @@ export default function OrderDetailPage() {
             <ArrowLeft className="h-4 w-4 mr-2" />
             Back
           </Button>
+
+          {/* Add-on banner if this is an add-on order */}
+          {order.parent_order_id && (
+            <div className="mb-4 p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-lg">
+              <div className="flex items-center gap-2 text-blue-900 dark:text-blue-100">
+                <span className="font-medium">Add-on to</span>
+                <Link
+                  href={`/orders/${order.parent_order_id}`}
+                  className="font-semibold underline hover:no-underline"
+                >
+                  {order.parent_order_number || `Order #${order.parent_order_id}`}
+                </Link>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-3xl font-semibold">{order.order_number}</h1>
@@ -484,12 +504,23 @@ export default function OrderDetailPage() {
                 <Mail className="h-4 w-4 mr-2" />
                 Send Order
               </Button>
-              <Button variant="outline" asChild>
-                <Link href={`/quotes/${order.quote_id}`}>
-                  <ExternalLink className="h-4 w-4 mr-2" />
-                  View quote
-                </Link>
-              </Button>
+              {!order.parent_order_id && (
+                <Button
+                  variant="outline"
+                  onClick={() => setAddExtraItemsOpen(true)}
+                >
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add extra items
+                </Button>
+              )}
+              {order.quote_id && (
+                <Button variant="outline" asChild>
+                  <Link href={`/quotes/${order.quote_id}`}>
+                    <ExternalLink className="h-4 w-4 mr-2" />
+                    View quote
+                  </Link>
+                </Button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" variant="ghost" size="sm" disabled={deleteLoading}>
@@ -514,64 +545,260 @@ export default function OrderDetailPage() {
 
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2 space-y-6">
-            {/* Order Items */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Order Items</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="text-left py-2 px-3">Description</th>
-                        <th className="text-right py-2 px-3">Quantity</th>
-                        <th className="text-right py-2 px-3">Unit Price</th>
-                        <th className="text-right py-2 px-3">Line Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {order.items && order.items.length > 0 ? (
-                        order.items
-                          .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-                          .map((item: OrderItem) => (
-                            <tr key={item.id} className="border-b">
-                              <td className="py-2 px-3">{item.description}</td>
-                              <td className="text-right py-2 px-3">{Number(item.quantity).toFixed(2)}</td>
-                              <td className="text-right py-2 px-3">{formatCurrency(item.unit_price, order.currency)}</td>
-                              <td className="text-right py-2 px-3 font-medium">
-                                {formatCurrency(item.final_line_total, order.currency)}
+            {/* Order Items - Combined view for parents with add-ons, simple view otherwise */}
+            {order.addon_orders && order.addon_orders.length > 0 ? (
+              <>
+                {/* Combined View Header */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Combined Order Total</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Combined Subtotal:</span>
+                      <span className="font-medium">{formatCurrency(order.combined_subtotal || 0, order.currency)}</span>
+                    </div>
+                    {order.combined_discount_total && Number(order.combined_discount_total) > 0 && (
+                      <div className="flex justify-between text-sm text-destructive">
+                        <span>Combined Discount:</span>
+                        <span>-{formatCurrency(order.combined_discount_total, order.currency)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-semibold text-lg pt-2 border-t">
+                      <span>Combined Total:</span>
+                      <span>{formatCurrency(order.combined_total_amount || 0, order.currency)}</span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Original Order Items */}
+                <Card>
+                  <CardHeader>
+                    <div className="flex items-center justify-between">
+                      <CardTitle>Original Order</CardTitle>
+                      <Badge variant="secondary">Parent</Badge>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="overflow-x-auto">
+                      <table className="w-full">
+                        <thead>
+                          <tr className="border-b">
+                            <th className="text-left py-2 px-3">Description</th>
+                            <th className="text-right py-2 px-3">Quantity</th>
+                            <th className="text-right py-2 px-3">Unit Price</th>
+                            <th className="text-right py-2 px-3">Line Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {order.items && order.items.length > 0 ? (
+                            order.items
+                              .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+                              .map((item: OrderItem) => (
+                                <tr key={item.id} className="border-b">
+                                  <td className="py-2 px-3">{item.description}</td>
+                                  <td className="text-right py-2 px-3">{Number(item.quantity).toFixed(2)}</td>
+                                  <td className="text-right py-2 px-3">{formatCurrency(item.unit_price, order.currency)}</td>
+                                  <td className="text-right py-2 px-3 font-medium">
+                                    {formatCurrency(item.final_line_total, order.currency)}
+                                  </td>
+                                </tr>
+                              ))
+                          ) : (
+                            <tr>
+                              <td colSpan={4} className="text-center py-4 text-muted-foreground">
+                                No items
                               </td>
                             </tr>
-                          ))
-                      ) : (
-                        <tr>
-                          <td colSpan={4} className="text-center py-4 text-muted-foreground">
-                            No items
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="border-t pt-4 mt-4 space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Subtotal:</span>
-                    <span className="font-medium">{formatCurrency(order.subtotal, order.currency)}</span>
-                  </div>
-                  {Number(order.discount_total) > 0 && (
-                    <div className="flex justify-between text-destructive">
-                      <span>Discount:</span>
-                      <span>-{formatCurrency(order.discount_total, order.currency)}</span>
+                          )}
+                        </tbody>
+                      </table>
                     </div>
-                  )}
-                  <div className="flex justify-between font-semibold text-lg">
-                    <span>Total:</span>
-                    <span>{formatCurrency(order.total_amount, order.currency)}</span>
+                    <div className="border-t pt-4 mt-4 space-y-2">
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Subtotal:</span>
+                        <span className="font-medium">{formatCurrency(order.subtotal, order.currency)}</span>
+                      </div>
+                      {Number(order.discount_total) > 0 && (
+                        <div className="flex justify-between text-destructive">
+                          <span>Discount:</span>
+                          <span>-{formatCurrency(order.discount_total, order.currency)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between font-semibold text-lg">
+                        <span>Total:</span>
+                        <span>{formatCurrency(order.total_amount, order.currency)}</span>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Add-on Orders */}
+                {order.addon_orders.map((addon) => (
+                  <Card key={addon.id}>
+                    <CardHeader>
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <CardTitle>
+                              <Link
+                                href={`/orders/${addon.id}`}
+                                className="hover:underline"
+                              >
+                                {addon.order_number}
+                              </Link>
+                            </CardTitle>
+                            <Badge variant="outline" className="text-xs bg-blue-50 text-blue-700 border-blue-200">
+                              Add-on
+                            </Badge>
+                          </div>
+                          <p className="text-sm text-muted-foreground mt-1">
+                            Added {formatDateTime(addon.created_at)}
+                          </p>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="overflow-x-auto">
+                        <table className="w-full">
+                          <thead>
+                            <tr className="border-b">
+                              <th className="text-left py-2 px-3">Description</th>
+                              <th className="text-right py-2 px-3">Quantity</th>
+                              <th className="text-right py-2 px-3">Unit Price</th>
+                              <th className="text-right py-2 px-3">Line Total</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {addon.items && addon.items.length > 0 ? (
+                              addon.items
+                                .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+                                .map((item: OrderItem) => (
+                                  <tr key={item.id} className="border-b">
+                                    <td className="py-2 px-3">{item.description}</td>
+                                    <td className="text-right py-2 px-3">{Number(item.quantity).toFixed(2)}</td>
+                                    <td className="text-right py-2 px-3">{formatCurrency(item.unit_price, order.currency)}</td>
+                                    <td className="text-right py-2 px-3 font-medium">
+                                      {formatCurrency(item.final_line_total, order.currency)}
+                                    </td>
+                                  </tr>
+                                ))
+                            ) : (
+                              <tr>
+                                <td colSpan={4} className="text-center py-4 text-muted-foreground">
+                                  No items
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="border-t pt-4 mt-4 space-y-2">
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Subtotal:</span>
+                          <span className="font-medium">{formatCurrency(addon.subtotal, order.currency)}</span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-lg">
+                          <span>Total:</span>
+                          <span>{formatCurrency(addon.total_amount, order.currency)}</span>
+                        </div>
+                        <div className="grid gap-2 pt-2 border-t text-sm">
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Deposit (inc VAT):</span>
+                            <span>{formatCurrency(addon.deposit_amount, order.currency)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Balance due (inc VAT):</span>
+                            <span>{formatCurrency(addon.balance_amount, order.currency)}</span>
+                          </div>
+                          <div className="flex gap-2 pt-2">
+                            {addon.deposit_paid && (
+                              <Badge variant="default" className="text-xs bg-green-100 text-green-700">
+                                Deposit paid
+                              </Badge>
+                            )}
+                            {addon.paid_in_full && (
+                              <Badge variant="default" className="text-xs bg-green-100 text-green-700">
+                                Paid in full
+                              </Badge>
+                            )}
+                            {addon.installation_booked && (
+                              <Badge variant="outline" className="text-xs">
+                                Installation booked
+                              </Badge>
+                            )}
+                            {addon.installation_completed && (
+                              <Badge variant="default" className="text-xs">
+                                Installation completed
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </>
+            ) : (
+              /* Simple Items View */
+              <Card>
+                <CardHeader>
+                  <CardTitle>Order Items</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <table className="w-full">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="text-left py-2 px-3">Description</th>
+                          <th className="text-right py-2 px-3">Quantity</th>
+                          <th className="text-right py-2 px-3">Unit Price</th>
+                          <th className="text-right py-2 px-3">Line Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {order.items && order.items.length > 0 ? (
+                          order.items
+                            .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+                            .map((item: OrderItem) => (
+                              <tr key={item.id} className="border-b">
+                                <td className="py-2 px-3">{item.description}</td>
+                                <td className="text-right py-2 px-3">{Number(item.quantity).toFixed(2)}</td>
+                                <td className="text-right py-2 px-3">{formatCurrency(item.unit_price, order.currency)}</td>
+                                <td className="text-right py-2 px-3 font-medium">
+                                  {formatCurrency(item.final_line_total, order.currency)}
+                                </td>
+                              </tr>
+                            ))
+                        ) : (
+                          <tr>
+                            <td colSpan={4} className="text-center py-4 text-muted-foreground">
+                              No items
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
+                  <div className="border-t pt-4 mt-4 space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Subtotal:</span>
+                      <span className="font-medium">{formatCurrency(order.subtotal, order.currency)}</span>
+                    </div>
+                    {Number(order.discount_total) > 0 && (
+                      <div className="flex justify-between text-destructive">
+                        <span>Discount:</span>
+                        <span>-{formatCurrency(order.discount_total, order.currency)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-semibold text-lg">
+                      <span>Total:</span>
+                      <span>{formatCurrency(order.total_amount, order.currency)}</span>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
 
             {/* Payment Status */}
             <Card>
@@ -1071,7 +1298,7 @@ export default function OrderDetailPage() {
           initialSubject={composeEmailInitialSubject}
         />
       )}
-      {customer && (
+      {customer && order.quote_id && (
         <SendQuoteEmailDialog
           open={sendEmailDialogOpen}
           onOpenChange={setSendEmailDialogOpen}
@@ -1100,6 +1327,15 @@ export default function OrderDetailPage() {
           isReturningCustomer={order.is_returning_customer_for_review}
           freeGiftTitle={companySettings?.review_free_gift_title}
           returningGiftEnabled={companySettings?.review_returning_customer_enabled}
+          onSuccess={fetchOrder}
+        />
+      )}
+      {order && !order.parent_order_id && (
+        <AddExtraItemsDialog
+          open={addExtraItemsOpen}
+          onOpenChange={setAddExtraItemsOpen}
+          orderId={orderId}
+          orderCurrency={order.currency}
           onSuccess={fetchOrder}
         />
       )}

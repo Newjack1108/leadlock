@@ -620,6 +620,109 @@ def _ensure_sales_document_storage_schema(engine) -> None:
         print(f"Warning: could not ensure sales document storage schema: {e}", file=sys.stderr, flush=True)
 
 
+def _ensure_order_addon_schema(engine) -> None:
+    """Add parent_order_id and addon_sequence columns for add-on orders; make quote_id nullable."""
+    import sys
+    import sqlalchemy
+
+    try:
+        insp = sqlalchemy.inspect(engine)
+        if not insp.has_table("customer_order"):
+            return
+
+        columns = {col["name"] for col in insp.get_columns("customer_order")}
+        is_postgres = engine.dialect.name == "postgresql"
+
+        with engine.begin() as conn:
+            # Add parent_order_id column
+            if "parent_order_id" not in columns:
+                conn.execute(sqlalchemy.text(
+                    "ALTER TABLE customer_order ADD COLUMN parent_order_id INTEGER"
+                ))
+                print("✓ Added parent_order_id column to customer_order", file=sys.stderr, flush=True)
+            
+            # Add FK constraint (idempotent for PostgreSQL, skip for SQLite)
+            if is_postgres:
+                try:
+                    # Check if constraint already exists
+                    result = conn.execute(sqlalchemy.text("""
+                        SELECT 1 FROM pg_constraint 
+                        WHERE conname = 'fk_customer_order_parent' AND conrelid = 'customer_order'::regclass
+                    """))
+                    if result.fetchone() is None:
+                        conn.execute(sqlalchemy.text(
+                            "ALTER TABLE customer_order ADD CONSTRAINT fk_customer_order_parent "
+                            "FOREIGN KEY (parent_order_id) REFERENCES customer_order(id)"
+                        ))
+                        print("✓ Added FK constraint fk_customer_order_parent", file=sys.stderr, flush=True)
+                except Exception as e:
+                    if "already exists" not in str(e).lower():
+                        print(f"Note: FK constraint status: {e}", file=sys.stderr, flush=True)
+            
+            # Add index (idempotent)
+            if is_postgres:
+                conn.execute(sqlalchemy.text(
+                    "CREATE INDEX IF NOT EXISTS ix_customer_order_parent_order_id ON customer_order(parent_order_id)"
+                ))
+                print("✓ Ensured index ix_customer_order_parent_order_id", file=sys.stderr, flush=True)
+
+            # Add addon_sequence column
+            if "addon_sequence" not in columns:
+                conn.execute(sqlalchemy.text(
+                    "ALTER TABLE customer_order ADD COLUMN addon_sequence INTEGER"
+                ))
+                print("✓ Added addon_sequence to customer_order", file=sys.stderr, flush=True)
+
+            # Make quote_id nullable (idempotent)
+            if is_postgres:
+                try:
+                    conn.execute(sqlalchemy.text(
+                        "ALTER TABLE customer_order ALTER COLUMN quote_id DROP NOT NULL"
+                    ))
+                    print("✓ Made quote_id nullable on customer_order", file=sys.stderr, flush=True)
+                except Exception as e:
+                    # Already nullable or column doesn't have NOT NULL
+                    if "does not exist" not in str(e).lower() and "not null constraint" not in str(e).lower():
+                        print(f"Note: quote_id already nullable or {e}", file=sys.stderr, flush=True)
+
+            # Drop unique constraint on quote_id, create regular index
+            # Unique constraints allow multiple NULLs in PostgreSQL, but we need clarity
+            if is_postgres:
+                try:
+                    # Find existing unique constraint name
+                    result = conn.execute(sqlalchemy.text("""
+                        SELECT conname FROM pg_constraint 
+                        WHERE conrelid = 'customer_order'::regclass 
+                        AND contype = 'u' 
+                        AND array_to_string(conkey, ',') = (
+                            SELECT string_agg(attnum::text, ',') 
+                            FROM pg_attribute 
+                            WHERE attrelid = 'customer_order'::regclass 
+                            AND attname = 'quote_id'
+                        )
+                    """))
+                    constraint_row = result.fetchone()
+                    if constraint_row:
+                        constraint_name = constraint_row[0]
+                        conn.execute(sqlalchemy.text(
+                            f"ALTER TABLE customer_order DROP CONSTRAINT {constraint_name}"
+                        ))
+                        print(f"✓ Dropped unique constraint {constraint_name} on quote_id", file=sys.stderr, flush=True)
+                    
+                    # Create non-unique index (idempotent)
+                    conn.execute(sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS ix_customer_order_quote_id ON customer_order(quote_id)"
+                    ))
+                    print("✓ Ensured index ix_customer_order_quote_id (non-unique)", file=sys.stderr, flush=True)
+                except Exception as e:
+                    print(f"Note: quote_id index/constraint handling: {e}", file=sys.stderr, flush=True)
+
+    except Exception as e:
+        print(f"⚠ Error in _ensure_order_addon_schema: {e}", file=sys.stderr, flush=True)
+        import traceback
+        print(traceback.format_exc(), file=sys.stderr, flush=True)
+
+
 # Pre-qualify leads must not generate stale reminders for sales.
 PRE_QUALIFY_STALE_RULE_NAMES = (
     "NEW_LEAD_STALE",
@@ -1442,6 +1545,7 @@ def create_db_and_tables():
     _ensure_weekly_plan_template_schema(engine)
     _ensure_sales_document_storage_schema(engine)
     _ensure_awaiting_planning_permission_schema(engine)
+    _ensure_order_addon_schema(engine)
 
     # Migration logic for Customer model separation
     try:

@@ -347,7 +347,16 @@ export default function OrdersPage() {
                         className="border-b last:border-0 hover:bg-muted/30 transition-colors cursor-pointer"
                         onClick={() => router.push(`/orders/${order.id}`)}
                       >
-                        <td className="p-3 font-semibold">{order.order_number}</td>
+                        <td className="p-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold">{order.order_number}</span>
+                            {order.parent_order_id && (
+                              <Badge variant="outline" className="text-xs bg-blue-50 text-blue-700 border-blue-200">
+                                Add-on
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
                         <td className="p-3 text-muted-foreground">
                           <span className="inline-flex items-center gap-1.5">
                             {order.customer_name ?? '—'}

@@ -51,6 +51,7 @@ from app.schemas import (
     OrderListResponse,
     OrderItemResponse,
     OrderUpdate,
+    OrderAddonCreate,
     AccessSheetSendResponse,
     AccessSheetResponse,
     CustomerHistoryEventType,
@@ -215,10 +216,11 @@ def _batch_latest_access_sheets(
 
 def _batch_order_list_lookups(
     session: Session, orders: list[Order]
-) -> tuple[dict[int, Customer], dict[int, Quote], dict[int, Lead], dict[int, AccessSheetRequest]]:
+) -> tuple[dict[int, Customer], dict[int, Quote], dict[int, Lead], dict[int, AccessSheetRequest], dict[int, Order]]:
     order_ids = [o.id for o in orders if o.id is not None]
     customer_ids = list({o.customer_id for o in orders if o.customer_id})
     quote_ids = list({o.quote_id for o in orders if o.quote_id})
+    parent_order_ids = list({o.parent_order_id for o in orders if o.parent_order_id})
 
     customers_by_id: dict[int, Customer] = {}
     if customer_ids:
@@ -241,8 +243,14 @@ def _batch_order_list_lookups(
             if lead.id is not None:
                 leads_by_id[lead.id] = lead
 
+    parent_orders_by_id: dict[int, Order] = {}
+    if parent_order_ids:
+        for parent in session.exec(select(Order).where(Order.id.in_(parent_order_ids))).all():
+            if parent.id is not None:
+                parent_orders_by_id[parent.id] = parent
+
     access_by_order = _batch_latest_access_sheets(session, order_ids)
-    return customers_by_id, quotes_by_id, leads_by_id, access_by_order
+    return customers_by_id, quotes_by_id, leads_by_id, access_by_order, parent_orders_by_id
 
 
 def build_order_list_response(
@@ -251,6 +259,7 @@ def build_order_list_response(
     customer: Optional[Customer],
     lead: Optional[Lead],
     access_req: Optional[AccessSheetRequest],
+    parent_order: Optional[Order],
     frontend_base: str,
 ) -> OrderResponse:
     """Lightweight order row for GET /api/orders (no line items or per-row DB queries)."""
@@ -259,6 +268,7 @@ def build_order_list_response(
     lead_source = lead.lead_source if lead else None
     customer_since = customer.customer_since if customer else None
     is_ninox_origin = customer is not None and customer.source_system == "Ninox"
+    parent_order_number = parent_order.order_number if parent_order else None
     access_sheet = None
     if access_req:
         access_sheet = AccessSheetResponse(
@@ -276,6 +286,9 @@ def build_order_list_response(
         lead_source=lead_source,
         customer_since=customer_since,
         order_number=order.order_number,
+        parent_order_id=order.parent_order_id,
+        addon_sequence=order.addon_sequence,
+        parent_order_number=parent_order_number,
         subtotal=order.subtotal,
         discount_total=order.discount_total,
         total_amount=order.total_amount,
@@ -358,12 +371,14 @@ def _get_latest_production_send(order_id: int, session: Session) -> tuple[dateti
 
 
 def build_order_response(order: Order, order_items: List[OrderItem], session: Session) -> OrderResponse:
-    """Build OrderResponse with items and optional customer_name."""
+    """Build OrderResponse with items, optional customer_name, and add-on orders for parent orders."""
     customer_name = None
     customer_source_system = None
     customer_since = None
     lead_type = None
     lead_source = None
+    parent_order_number = None
+    
     if order.customer_id:
         customer = session.exec(select(Customer).where(Customer.id == order.customer_id)).first()
         if customer:
@@ -371,12 +386,23 @@ def build_order_response(order: Order, order_items: List[OrderItem], session: Se
             customer_source_system = customer.source_system
             customer_since = customer.customer_since
 
-    quote = session.exec(select(Quote).where(Quote.id == order.quote_id)).first()
+    # For add-ons, fall back to parent's quote/lead data
+    quote = None
+    if order.quote_id:
+        quote = session.exec(select(Quote).where(Quote.id == order.quote_id)).first()
+    elif order.parent_order_id:
+        # Add-on: get parent's quote
+        parent = session.get(Order, order.parent_order_id)
+        if parent and parent.quote_id:
+            quote = session.exec(select(Quote).where(Quote.id == parent.quote_id)).first()
+            parent_order_number = parent.order_number
+    
     if quote and quote.lead_id:
         lead = session.exec(select(Lead).where(Lead.id == quote.lead_id)).first()
         if lead:
             lead_type = lead.lead_type
             lead_source = lead.lead_source
+    
     is_ninox_origin = customer_source_system == "Ninox"
 
     access_sheet = _build_access_sheet_response(order.id, session)
@@ -385,6 +411,42 @@ def build_order_response(order: Order, order_items: List[OrderItem], session: Se
     prize_draw_entry = _build_prize_draw_entry_response(order, session)
     sent_at, sent_by_id, sent_by_name = _get_latest_production_send(order.id, session)
     delivery_install_ex_vat, delivery_install_label = sum_delivery_install_ex_vat(order_items)
+
+    # For parent orders, include add-ons and combined totals
+    addon_orders_list = None
+    combined_subtotal = None
+    combined_discount_total = None
+    combined_total_amount = None
+    combined_deposit_amount = None
+    combined_balance_amount = None
+    
+    if order.parent_order_id is None:  # This is a parent order
+        # Fetch add-ons
+        addons = list(session.exec(
+            select(Order)
+            .where(Order.parent_order_id == order.id)
+            .order_by(Order.addon_sequence)
+        ).all())
+        
+        if addons:
+            # Build addon responses
+            addon_orders_list = []
+            for addon in addons:
+                addon_items = list(session.exec(
+                    select(OrderItem)
+                    .where(OrderItem.order_id == addon.id)
+                    .order_by(OrderItem.sort_order)
+                ).all())
+                addon_response = build_order_response(addon, addon_items, session)
+                addon_orders_list.append(addon_response)
+            
+            # Calculate combined totals
+            all_orders = [order] + addons
+            combined_subtotal = sum(o.subtotal for o in all_orders)
+            combined_discount_total = sum(o.discount_total for o in all_orders)
+            combined_total_amount = sum(o.total_amount for o in all_orders)
+            combined_deposit_amount = sum(o.deposit_amount for o in all_orders)
+            combined_balance_amount = sum(o.balance_amount for o in all_orders)
 
     return OrderResponse(
         id=order.id,
@@ -395,6 +457,9 @@ def build_order_response(order: Order, order_items: List[OrderItem], session: Se
         lead_source=lead_source,
         customer_since=customer_since,
         order_number=order.order_number,
+        parent_order_id=order.parent_order_id,
+        addon_sequence=order.addon_sequence,
+        parent_order_number=parent_order_number,
         subtotal=order.subtotal,
         discount_total=order.discount_total,
         total_amount=order.total_amount,
@@ -451,6 +516,12 @@ def build_order_response(order: Order, order_items: List[OrderItem], session: Se
         sent_to_production_at=sent_at,
         sent_to_production_by_id=sent_by_id,
         sent_to_production_by_name=sent_by_name,
+        addon_orders=addon_orders_list,
+        combined_subtotal=combined_subtotal,
+        combined_discount_total=combined_discount_total,
+        combined_total_amount=combined_total_amount,
+        combined_deposit_amount=combined_deposit_amount,
+        combined_balance_amount=combined_balance_amount,
     )
 
 
@@ -558,13 +629,24 @@ def _order_list_where_clause(
                 raise HTTPException(status_code=422, detail=f"Invalid lead_type: {lead_type}")
 
     if search and search.strip():
-        term = f"%{search.strip()}%"
-        conditions.append(
-            or_(
-                Order.order_number.ilike(term),
-                Customer.name.ilike(term),
-            )
-        )
+        search_term = search.strip()
+        term = f"%{search_term}%"
+        
+        # If searching for what looks like an order number (e.g., "ORD-2026-0123"),
+        # also find add-ons by looking for "ORD-2026-0123-%"
+        search_conditions = [
+            Order.order_number.ilike(term),
+            Customer.name.ilike(term),
+        ]
+        
+        # If it looks like a base order number, also search for add-ons with that prefix
+        if search_term.upper().startswith("ORD-"):
+            # Remove any trailing wildcard characters for the prefix search
+            clean_search = search_term.rstrip('%').rstrip('*')
+            addon_pattern = f"{clean_search}-%"
+            search_conditions.append(Order.order_number.ilike(addon_pattern))
+        
+        conditions.append(or_(*search_conditions))
 
     from_day = _parse_created_date_bound(created_from, param_name="created_from")
     to_day = _parse_created_date_bound(created_to, param_name="created_to")
@@ -685,7 +767,7 @@ async def list_orders(
         offset=(page - 1) * page_size,
         limit=page_size,
     )
-    customers_by_id, quotes_by_id, leads_by_id, access_by_order = _batch_order_list_lookups(
+    customers_by_id, quotes_by_id, leads_by_id, access_by_order, parent_orders_by_id = _batch_order_list_lookups(
         session, orders
     )
     frontend_base = _frontend_base_url()
@@ -696,12 +778,14 @@ async def list_orders(
         quote = quotes_by_id.get(order.quote_id) if order.quote_id else None
         lead = leads_by_id.get(quote.lead_id) if quote and quote.lead_id else None
         access_req = access_by_order.get(order.id) if order.id else None
+        parent_order = parent_orders_by_id.get(order.parent_order_id) if order.parent_order_id else None
         result.append(
             build_order_list_response(
                 order,
                 customer=customer,
                 lead=lead,
                 access_req=access_req,
+                parent_order=parent_order,
                 frontend_base=frontend_base,
             )
         )
@@ -737,7 +821,7 @@ async def export_orders_pdf(
         sort_dir=sort_dir,
         limit=ORDER_LIST_EXPORT_MAX_ROWS,
     )
-    customers_by_id, quotes_by_id, leads_by_id, _access_by_order = _batch_order_list_lookups(
+    customers_by_id, quotes_by_id, leads_by_id, _access_by_order, _parent_orders_by_id = _batch_order_list_lookups(
         session, orders
     )
 
@@ -811,23 +895,154 @@ async def get_order(
     return build_order_response(order, list(items), session)
 
 
+@router.post("/{parent_id}/add-on", response_model=OrderResponse)
+async def create_addon_order(
+    parent_id: int,
+    addon_data: OrderAddonCreate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Create an add-on order directly (no quote) for extra items added after original order."""
+    from app.routers.quotes import generate_addon_order_number
+    
+    # Get parent order
+    parent = session.exec(select(Order).where(Order.id == parent_id)).first()
+    if not parent:
+        raise HTTPException(status_code=404, detail="Parent order not found")
+    
+    # Prevent add-on of add-on
+    if parent.parent_order_id is not None:
+        root_parent = session.get(Order, parent.parent_order_id)
+        if root_parent:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot create add-on of an add-on. Add to the root parent order {root_parent.order_number} instead."
+            )
+        raise HTTPException(status_code=400, detail="Cannot create add-on of an add-on")
+    
+    # Generate order number and sequence
+    try:
+        order_number, addon_seq = generate_addon_order_number(parent, session)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    
+    # Calculate totals from items
+    subtotal = Decimal("0")
+    discount_total = Decimal("0")
+    for item_data in addon_data.items:
+        line_total = item_data.quantity * item_data.unit_price
+        subtotal += line_total
+        discount_total += item_data.discount_amount
+    
+    total_amount = subtotal - discount_total
+    
+    # Create add-on order (inherits from parent where appropriate)
+    addon_order = Order(
+        quote_id=None,  # Add-ons have no quote
+        customer_id=parent.customer_id,
+        order_number=order_number,
+        parent_order_id=parent.id,
+        addon_sequence=addon_seq,
+        subtotal=subtotal,
+        discount_total=discount_total,
+        total_amount=total_amount,
+        deposit_amount=Decimal("0"),  # Staff sets separately
+        balance_amount=total_amount,  # Initially the full amount
+        currency=parent.currency,
+        notes=addon_data.notes,
+        created_by_id=current_user.id,
+        fulfillment_method=parent.fulfillment_method,
+        use_alternate_delivery_address=parent.use_alternate_delivery_address,
+        delivery_address_line1=parent.delivery_address_line1,
+        delivery_address_line2=parent.delivery_address_line2,
+        delivery_city=parent.delivery_city,
+        delivery_county=parent.delivery_county,
+        delivery_postcode=parent.delivery_postcode,
+        delivery_country=parent.delivery_country,
+        delivery_location_notes=parent.delivery_location_notes,
+        delivery_what3words=parent.delivery_what3words,
+    )
+    
+    session.add(addon_order)
+    session.flush()
+    
+    # Create order items
+    for idx, item_data in enumerate(addon_data.items):
+        line_total = item_data.quantity * item_data.unit_price
+        final_line_total = line_total - item_data.discount_amount
+        
+        order_item = OrderItem(
+            order_id=addon_order.id,
+            quote_item_id=None,
+            product_id=item_data.product_id,
+            description=item_data.description,
+            quantity=item_data.quantity,
+            unit_price=item_data.unit_price,
+            line_total=line_total,
+            discount_amount=item_data.discount_amount,
+            final_line_total=final_line_total,
+            sort_order=idx,
+            is_custom=item_data.is_custom,
+        )
+        session.add(order_item)
+    
+    # Record audit event
+    record_order_audit_event(
+        session,
+        event_type=CustomerHistoryEventType.ORDER_CREATED.value,
+        title="Add-on Order Created",
+        description=f"Add-on order {order_number} created for parent order {parent.order_number}",
+        order=addon_order,
+        metadata={
+            "parent_order_number": parent.order_number,
+            "addon_sequence": addon_seq,
+            "is_addon": True,
+        },
+        created_by_id=current_user.id,
+    )
+    
+    session.commit()
+    session.refresh(addon_order)
+    
+    items = session.exec(
+        select(OrderItem).where(OrderItem.order_id == addon_order.id).order_by(OrderItem.sort_order)
+    ).all()
+    
+    return build_order_response(addon_order, list(items), session)
+
+
 @router.delete("/{order_id}", status_code=204)
 async def delete_order(
     order_id: int,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Permanently delete this order (line items and access sheet data). The quote is not deleted."""
+    """Permanently delete this order (line items and access sheet data). The quote is not deleted.
+    
+    Parent orders with add-ons cannot be deleted - delete add-ons first.
+    """
     order = session.exec(select(Order).where(Order.id == order_id)).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    
+    # Prevent deleting parent with add-ons
+    if order.parent_order_id is None:
+        addon_count = session.exec(
+            select(func.count(Order.id)).where(Order.parent_order_id == order.id)
+        ).one()
+        if addon_count > 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot delete parent order with {addon_count} add-on(s). Delete or cancel the add-ons first."
+            )
+    
     record_order_audit_event(
         session,
         event_type=CustomerHistoryEventType.ORDER_REMOVED.value,
         title="Order Removed",
         description=f"Order {order.order_number} was removed",
         order=order,
-        metadata={"reason": "removed"},
+        metadata={"reason": "removed", "is_addon": order.parent_order_id is not None},
         created_by_id=current_user.id,
     )
     delete_order_cascade(session, order_id)
@@ -941,7 +1156,14 @@ async def send_order_payment_link(
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
-    quote = session.exec(select(Quote).where(Quote.id == order.quote_id)).first()
+    # For add-ons, get parent's quote for lead_id
+    quote = None
+    if order.quote_id:
+        quote = session.exec(select(Quote).where(Quote.id == order.quote_id)).first()
+    elif order.parent_order_id:
+        parent = session.get(Order, order.parent_order_id)
+        if parent and parent.quote_id:
+            quote = session.exec(select(Quote).where(Quote.id == parent.quote_id)).first()
     lead_id = quote.lead_id if quote else None
     company_settings = session.exec(select(CompanySettings).limit(1)).first()
     raw_url = resolve_payment_url(

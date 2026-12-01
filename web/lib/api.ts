@@ -1459,6 +1459,24 @@ export const deleteOrder = async (orderId: number) => {
   await api.delete(`/api/orders/${orderId}`);
 };
 
+export const createAddonOrder = async (
+  parentOrderId: number,
+  data: {
+    items: Array<{
+      product_id?: number | null;
+      description: string;
+      quantity: number;
+      unit_price: number;
+      discount_amount?: number;
+      is_custom?: boolean;
+    }>;
+    notes?: string | null;
+  }
+) => {
+  const response = await api.post(`/api/orders/${parentOrderId}/add-on`, data);
+  return response.data;
+};
+
 /** Fetches deposit invoice PDF as Blob for download or attach-to-email. */
 export const fetchOrderDepositInvoiceBlob = async (orderId: number): Promise<Blob> => {
   const response = await api.get(`/api/orders/${orderId}/invoice/deposit-pdf`, {

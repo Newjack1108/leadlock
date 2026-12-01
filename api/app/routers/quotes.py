@@ -1021,24 +1021,56 @@ def generate_quote_number(session: Session) -> str:
 
 
 def generate_order_number(session: Session) -> str:
-    """Generate a unique order number like ORD-2025-001."""
+    """Generate a unique order number like ORD-2025-001 for parent orders (ignores add-ons)."""
     from datetime import date
     year = date.today().year
-    statement = select(Order).where(Order.order_number.like(f"ORD-{year}-%"))
+    # Only count parent orders (those without parent_order_id)
+    statement = select(Order).where(
+        Order.order_number.like(f"ORD-{year}-%"),
+        Order.parent_order_id.is_(None)
+    )
     orders = session.exec(statement).all()
     if not orders:
         return f"ORD-{year}-001"
     numbers = []
     for order in orders:
         try:
-            num = int(order.order_number.split("-")[-1])
-            numbers.append(num)
+            # Extract base sequence from "ORD-2026-0123" (ignore any -01, -02 suffix)
+            parts = order.order_number.split("-")
+            if len(parts) >= 3:
+                num = int(parts[2])
+                numbers.append(num)
         except (ValueError, IndexError):
             continue
     if not numbers:
         return f"ORD-{year}-001"
     next_num = max(numbers) + 1
     return f"ORD-{year}-{next_num:03d}"
+
+
+def generate_addon_order_number(parent_order: Order, session: Session) -> tuple:
+    """Generate add-on order number like ORD-2026-0123-01.
+    
+    Returns (order_number, addon_sequence).
+    Raises ValueError if parent is itself an add-on (no add-on of add-on allowed).
+    """
+    if parent_order.parent_order_id is not None:
+        raise ValueError("Cannot create add-on of an add-on. Add to the root parent order instead.")
+    
+    # Find existing add-ons for this parent
+    statement = select(Order).where(Order.parent_order_id == parent_order.id)
+    existing_addons = session.exec(statement).all()
+    
+    if existing_addons:
+        max_seq = max(a.addon_sequence for a in existing_addons if a.addon_sequence)
+        next_seq = max_seq + 1
+    else:
+        next_seq = 1
+    
+    base_number = parent_order.order_number  # e.g., "ORD-2026-0123"
+    addon_number = f"{base_number}-{next_seq:02d}"  # "ORD-2026-0123-01"
+    
+    return addon_number, next_seq
 
 
 def create_order_from_quote(quote: Quote, session: Session, created_by_id: int) -> Order:

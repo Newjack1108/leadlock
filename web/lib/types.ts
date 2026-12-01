@@ -1417,13 +1417,16 @@ export interface AccessSheet {
 
 export interface Order {
   id: number;
-  quote_id: number;
+  quote_id?: number | null;  // Nullable for add-on orders
   customer_id?: number | null;
   customer_name?: string | null;
   lead_type?: LeadType | null;
   lead_source?: LeadSource | null;
   customer_since?: string | null;
   order_number: string;
+  parent_order_id?: number | null;
+  addon_sequence?: number | null;
+  parent_order_number?: string | null;
   subtotal: number;
   discount_total: number;
   total_amount: number;
@@ -1469,6 +1472,14 @@ export interface Order {
   sent_to_production_at?: string | null;
   sent_to_production_by_id?: number | null;
   sent_to_production_by_name?: string | null;
+  // Add-on orders (populated for parent orders)
+  addon_orders?: Order[] | null;
+  // Combined totals (populated for parent orders with add-ons)
+  combined_subtotal?: number | null;
+  combined_discount_total?: number | null;
+  combined_total_amount?: number | null;
+  combined_deposit_amount?: number | null;
+  combined_balance_amount?: number | null;
 }
 
 export interface OrderListPayload {

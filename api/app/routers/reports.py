@@ -1057,6 +1057,20 @@ def _build_sales_report_order_rows(
 
     customer_ids = {int(o.customer_id) for o in accepted_orders if o.customer_id}
     quote_ids = {int(o.quote_id) for o in accepted_orders if o.quote_id}
+    
+    # For add-on orders, fetch parent orders to get their quote_ids
+    parent_order_ids = {int(o.parent_order_id) for o in accepted_orders if o.parent_order_id}
+    parent_orders_by_id = {}
+    if parent_order_ids:
+        parent_orders_by_id = {
+            int(p.id): p
+            for p in session.exec(select(Order).where(Order.id.in_(parent_order_ids))).all()
+            if p.id is not None
+        }
+        # Add parent quote_ids to our lookup set
+        for parent in parent_orders_by_id.values():
+            if parent.quote_id:
+                quote_ids.add(int(parent.quote_id))
 
     customers_by_id = {}
     if customer_ids:
@@ -1089,29 +1103,42 @@ def _build_sales_report_order_rows(
         accepted_orders,
         key=lambda o: (_as_naive_utc(o.created_at) or datetime.min, o.order_number or ""),
     )
-    return [
-        SalesReportOrderRow(
-            customer_name=_sales_report_order_name(
-                order,
-                customers_by_id=customers_by_id,
-                quotes_by_id=quotes_by_id,
-                leads_by_id=leads_by_id,
-            ),
-            lead_type=_sales_report_order_lead_type(
-                order,
-                quotes_by_id=quotes_by_id,
-                leads_by_id=leads_by_id,
-            ),
-            order_number=order.order_number,
-            total_amount=_order_turnover_amount(
-                order,
-                quotes_by_id.get(int(order.quote_id)) if order.quote_id else None,
-                items_by_quote_id,
-                session,
-            ),
+    
+    result_rows = []
+    for order in ordered:
+        # For add-ons, use parent's quote for salesperson credit
+        effective_quote_id = order.quote_id
+        if not effective_quote_id and order.parent_order_id:
+            parent = parent_orders_by_id.get(int(order.parent_order_id))
+            if parent:
+                effective_quote_id = parent.quote_id
+        
+        quote = quotes_by_id.get(int(effective_quote_id)) if effective_quote_id else None
+        
+        result_rows.append(
+            SalesReportOrderRow(
+                customer_name=_sales_report_order_name(
+                    order,
+                    customers_by_id=customers_by_id,
+                    quotes_by_id=quotes_by_id,
+                    leads_by_id=leads_by_id,
+                ),
+                lead_type=_sales_report_order_lead_type(
+                    order,
+                    quotes_by_id=quotes_by_id,
+                    leads_by_id=leads_by_id,
+                ),
+                order_number=order.order_number,
+                total_amount=_order_turnover_amount(
+                    order,
+                    quote,
+                    items_by_quote_id,
+                    session,
+                ),
+            )
         )
-        for order in ordered
-    ]
+    
+    return result_rows
 
 
 def _build_sales_report_metrics(
