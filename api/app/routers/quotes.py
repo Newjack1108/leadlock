@@ -673,6 +673,13 @@ def build_quote_list_response(
         on_hold_at=getattr(quote, "on_hold_at", None),
         created_at=quote.created_at,
         updated_at=quote.updated_at,
+        awaiting_planning_permission=getattr(quote, "awaiting_planning_permission", False),
+        awaiting_planning_permission_set_by_id=getattr(quote, "awaiting_planning_permission_set_by_id", None),
+        awaiting_planning_permission_set_at=getattr(quote, "awaiting_planning_permission_set_at", None),
+        awaiting_planning_permission_note=getattr(quote, "awaiting_planning_permission_note", None),
+        awaiting_planning_permission_expected_decision_date=getattr(
+            quote, "awaiting_planning_permission_expected_decision_date", None
+        ),
         vat_amount=vat_amount,
         total_amount_inc_vat=total_amount_inc_vat,
         deposit_amount_inc_vat=quote.deposit_amount,
@@ -801,6 +808,13 @@ def build_quote_response(
         on_hold_at=getattr(quote, "on_hold_at", None),
         created_at=quote.created_at,
         updated_at=quote.updated_at,
+        awaiting_planning_permission=getattr(quote, "awaiting_planning_permission", False),
+        awaiting_planning_permission_set_by_id=getattr(quote, "awaiting_planning_permission_set_by_id", None),
+        awaiting_planning_permission_set_at=getattr(quote, "awaiting_planning_permission_set_at", None),
+        awaiting_planning_permission_note=getattr(quote, "awaiting_planning_permission_note", None),
+        awaiting_planning_permission_expected_decision_date=getattr(
+            quote, "awaiting_planning_permission_expected_decision_date", None
+        ),
         vat_amount=vat_amount,
         total_amount_inc_vat=total_amount_inc_vat,
         deposit_amount_inc_vat=deposit_amount_inc_vat,
@@ -3392,26 +3406,31 @@ async def update_awaiting_planning_permission(
             record_order_audit_event(
                 session=session,
                 customer_id=quote.customer_id,
+                quote_id=quote.id,
                 event_type="quote_awaiting_planning_set",
                 title=f"Quote {quote.quote_number} awaiting planning permission",
                 description="Chase reminders paused until planning decision received",
-                details=details,
+                metadata=details,
                 created_by_id=current_user.id,
             )
         else:
             record_order_audit_event(
                 session=session,
                 customer_id=quote.customer_id,
+                quote_id=quote.id,
                 event_type="quote_awaiting_planning_cleared",
                 title=f"Quote {quote.quote_number} planning permission resolved",
                 description="Chase reminders resumed",
-                details={"quote_number": quote.quote_number},
+                metadata={"quote_number": quote.quote_number},
                 created_by_id=current_user.id,
             )
 
     session.commit()
     session.refresh(quote)
-    return _quote_to_response(quote, session)
+    quote_items = session.exec(
+        select(QuoteItem).where(QuoteItem.quote_id == quote.id).order_by(QuoteItem.sort_order)
+    ).all()
+    return build_quote_response(quote, list(quote_items), session)
 
 
 @router.post("/{quote_id}/discounts")
